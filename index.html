@@ -46,6 +46,13 @@
   .two{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(380px,1fr))}
   @media(max-width:520px){.two{grid-template-columns:1fr}}
   .hide{display:none}
+  .card.sec-q{border:2px solid #2a9d8f}
+  .qgrp{font-weight:700;font-size:.85rem;margin:14px 0 6px;letter-spacing:.03em}
+  .qrng{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .qrng input{min-width:0}
+  #quickList .sitem{padding:8px 10px;border-radius:6px;border-bottom:0}
+  #quickList .sitem:nth-child(odd){background:rgba(120,120,120,.13)}
+  #quickList .sitem:nth-child(even){background:rgba(120,120,120,.04)}
   #results{padding:0 16px 60px}
   #results .card{margin-bottom:16px}
   button.danger{background:#c62828;border-color:#c62828;color:#fff;font-weight:600}
@@ -139,6 +146,22 @@
   <button id="themeBtn" type="button" title="Cambiar entre modo claro y oscuro" aria-label="Cambiar entre modo claro y oscuro" style="position:absolute;top:14px;right:16px;padding:6px 12px">🌙</button>
   <h1 style="padding-right:64px">TRANSFERENCIAS SOKKER</h1>
   <p class="sub">Pega los datos de un jugador (con el botón de copiar de Sokker), elige su posición y consulta las transferencias parecidas en <em>Transfers DB</em> y <em>Transfers LIVE</em>.</p>
+
+  <section class="card sec-q" id="quickPanel">
+    <h2>BÚSQUEDA DIRECTA</h2>
+    <div class="seg" id="qTabs">
+      <button type="button" data-tab="Db" class="on">Transfers DB <span style="color:#2f7bf0" aria-hidden="true">●</span></button>
+      <button type="button" data-tab="Live">Transfers LIVE <span style="color:#e53935" aria-hidden="true">●</span></button>
+      <button type="button" data-tab="Quick">Búsqueda Rápida</button>
+    </div>
+    <div id="qPaneDb" style="margin-top:14px"></div>
+    <div id="qPaneLive" class="hide" style="margin-top:14px"></div>
+    <div id="qPaneQuick" class="hide" style="margin-top:14px">
+      <div class="status" style="margin-top:0">Ejecuta una búsqueda guardada en Transfers DB o en Transfers LIVE. Las de tipo posición usan el jugador del Paso 1 y cargan sus ajustes en el Paso 2.</div>
+      <div id="quickList" style="margin-top:8px"></div>
+      <div class="status" id="quickMsg"></div>
+    </div>
+  </section>
 
   <section class="card sec-1">
     <h2>PASO 1 - IMPORTAR DATOS</h2>
@@ -893,13 +916,16 @@ function renderResults(k){
 }
 
 const cur = {Db:1, Live:1}, lastSig = {Db:null, Live:null};
+// Si hay una función aquí, esa tabla se alimenta de la Búsqueda Directa (sin jugador del Paso 1); si es null, de los Pasos 1–3
+const override = {Db:null, Live:null};
+const qPlayer = k => override[k] ? null : player, qMode = k => override[k] ? null : modeNow();
 const DEFAULT_HEAD = ['name','age','price','season','stam','pace','tech','pass','gk','def','pm','str','form','tact disc','pos','full','def','def sides','mid','wing','att','att sides'].map(text=>({text,href:null}));
 const hhmm = () => new Date().toLocaleTimeString('es-CL',{hour:'2-digit',minute:'2-digit',hour12:false});
 
 // Sin coincidencias: se limpian los datos y queda solo el encabezado + la fila del jugador consultado
 function showNoMatch(k){
   const prev = data[k];
-  data[k] = {head: prev && prev.head.length ? prev.head : DEFAULT_HEAD, rows: [], player, mode: modeNow()};
+  data[k] = {head: prev && prev.head.length ? prev.head : DEFAULT_HEAD, rows: [], player: qPlayer(k), mode: qMode(k)};
   hidden[k].clear(); sortState[k] = null;
   renderResults(k);
   $('cardRes'+k).classList.remove('hide');
@@ -916,7 +942,7 @@ async function loadPage(k, page){
   $('lastReq'+k).textContent = 'Última Solicitud: '+hhmm();
   let noMore = false;
   try{
-    const url = buildUrl(live, page);
+    const url = override[k] ? override[k](page) : buildUrl(live, page);
     const {head, rows} = extractTable(await fetchText(url), url);
     const sig = JSON.stringify(rows.map(r=>r.map(c=>c.text)));
     if(page>1 && (!rows.length || sig===lastSig[k])){
@@ -926,7 +952,7 @@ async function loadPage(k, page){
     }else{
       $('noMatch'+k).classList.add('hide');
       cur[k]=page; lastSig[k]=sig;
-      data[k] = {head, rows, player, mode: modeNow()}; hidden[k].clear(); sortState[k] = null;
+      data[k] = {head, rows, player: qPlayer(k), mode: qMode(k)}; hidden[k].clear(); sortState[k] = null;
       renderResults(k); card.classList.remove('hide');
       $('pg'+k).textContent = 'Página '+page;
       st.textContent = rows.length+' filas en la página '+page+'.';
@@ -998,6 +1024,14 @@ function cleanSearch(o){
   const str = (v,n)=> typeof v==='string' ? v.slice(0,n) : '';
   const num = (v,min,max,def)=>{ const n = parseInt(v,10); return Number.isFinite(n) && n>=min && n<=max ? String(n) : def; };
   const legacyNat = o.type==='PAIS' && COUNTRIES.some(c=>String(c[0])===String(o.nat)) && !(Array.isArray(o.extras) && o.extras.some(x=>x&&x.k==='nat')) ? [{k:'nat', t:String(o.nat)}] : [];
+  if(o.kind==='manual' && (o.tab==='Db' || o.tab==='Live')){
+    const f = {}, src = (o.f && typeof o.f==='object') ? o.f : {};
+    for(const key of QF_KEYS[o.tab]){ const v = src[key]; if(typeof v==='string' && /^\d{1,6}$/.test(v.trim())) f[key] = v.trim(); }
+    if(f.nat && !COUNTRIES.some(c=>String(c[0])===f.nat)) delete f.nat;
+    if(f.curr && !(+f.curr>=1 && +f.curr<=CURRENCIES.length)) delete f.curr;
+    if(f.order && !(+f.order>=1 && +f.order<=3)) delete f.order;
+    return {id: str(o.id,40) || newId(), name: str(o.name,80).trim() || 'Búsqueda manual', savedAt: Number.isFinite(+o.savedAt) ? +o.savedAt : Date.now(), kind:'manual', tab:o.tab, f};
+  }
   return {
     id: str(o.id,40) || newId(),
     name: str(o.name,80).trim() || 'Búsqueda',
@@ -1023,17 +1057,17 @@ function currentState(){
 const TYPE_LABEL = {GK:'GK',DEF:'DEF',MID:'MID',ATT:'ATT',PID:'PID',PAIS:'IGNORAR PASO 1'};
 function renderSaved(){
   const box = $('savedList'); box.innerHTML = '';
-  if(!searches.length){ const e = document.createElement('div'); e.className='status'; e.textContent='Aún no hay búsquedas guardadas.'; box.appendChild(e); return; }
+  if(!searches.length){ const e = document.createElement('div'); e.className='status'; e.textContent='Aún no hay búsquedas guardadas.'; box.appendChild(e); renderQuick(); return; }
   for(const s of searches){
     const row = document.createElement('div'); row.className = 'sitem';
     const info = document.createElement('div');
     const nm = document.createElement('b'); nm.textContent = s.name;
     const meta = document.createElement('small');
     const natName = (COUNTRIES.find(c=>String(c[0])===s.nat)||[])[1];
-    meta.textContent = TYPE_LABEL[s.type] + ' · guardada '+new Date(s.savedAt).toLocaleString('es-CL',{dateStyle:'short',timeStyle:'short'});
+    meta.textContent = typeLabel(s) + ' · guardada '+new Date(s.savedAt).toLocaleString('es-CL',{dateStyle:'short',timeStyle:'short'});
     info.append(nm, meta);
     const acts = document.createElement('div'); acts.className='row';
-    const ld = document.createElement('button'); ld.type='button'; ld.textContent='Cargar'; ld.addEventListener('click',()=>{ applyState(s); $('savedMsg').textContent = 'Búsqueda “'+s.name+'” cargada.'; });
+    const ld = document.createElement('button'); ld.type='button'; ld.textContent='Cargar'; ld.addEventListener('click',()=>{ if(s.kind==='manual') loadManual(s); else applyState(s); $('savedMsg').textContent = 'Búsqueda “'+s.name+'” cargada.'; });
     const dl = document.createElement('button'); dl.type='button'; dl.textContent='Eliminar'; dl.addEventListener('click',()=>{
       if(!confirm('¿Eliminar la búsqueda “'+s.name+'”?')) return;
       searches = searches.filter(x=>x.id!==s.id); storeSearches(); renderSaved(); $('savedMsg').textContent = 'Búsqueda eliminada.';
@@ -1041,11 +1075,14 @@ function renderSaved(){
     const mv = (d,txt)=>{ const b = document.createElement('button'); b.type='button'; b.textContent=txt; b.title = d<0?'Subir':'Bajar'; b.addEventListener('click',()=>{ const i = searches.findIndex(x=>x.id===s.id), j = i+d; if(j<0||j>=searches.length) return; [searches[i],searches[j]] = [searches[j],searches[i]]; storeSearches(); renderSaved(); }); return b; };
     acts.append(mv(-1,'↑'), mv(1,'↓'), ld, dl); row.append(info, acts); box.appendChild(row);
   }
+  renderQuick();
 }
 
+const typeIdx = x => x.kind==='manual' ? TYPES.length + (x.tab==='Db'?0:1) : TYPES.indexOf(x.type);
+const typeLabel = x => x.kind==='manual' ? 'MANUAL '+(x.tab==='Db'?'DB':'LIVE') : TYPE_LABEL[x.type];
 function sortSearches(how){
   const coll = new Intl.Collator('es',{sensitivity:'base',numeric:true});
-  const f = {name:(a,b)=>coll.compare(a.name,b.name), type:(a,b)=>TYPES.indexOf(a.type)-TYPES.indexOf(b.type) || coll.compare(a.name,b.name), new:(a,b)=>b.savedAt-a.savedAt, old:(a,b)=>a.savedAt-b.savedAt}[how];
+  const f = {name:(a,b)=>coll.compare(a.name,b.name), type:(a,b)=>typeIdx(a)-typeIdx(b) || coll.compare(a.name,b.name), new:(a,b)=>b.savedAt-a.savedAt, old:(a,b)=>a.savedAt-b.savedAt}[how];
   if(!f) return;
   searches.sort(f); storeSearches(); renderSaved();
   $('savedMsg').textContent = 'Búsquedas ordenadas.';
@@ -1063,6 +1100,7 @@ function saveCurrent(){
 
 // Firma de una búsqueda sin nombre, fecha ni id: sirve para detectar repetidas
 function searchSig(x){
+  if(x.kind==='manual') return JSON.stringify(['manual',x.tab,Object.keys(x.f).sort().map(k=>k+'='+x.f[k])]);
   return JSON.stringify([x.type,x.season,x.window,x.curr,x.week,x.weekRange,x.nat,x.orderDb,x.orderLive,
     (x.extras||[]).map(e=>e.k+':'+e.t+':'+(e.t2||'')).sort()]);
 }
@@ -1182,6 +1220,172 @@ function initTheme(){
   });
 }
 
+
+/* ---------- Búsqueda Directa (formularios de Geston + Búsqueda Rápida) ---------- */
+const QF_RANGE = (id,label,min,max)=>({id,label,min,max});
+const QF_PLAYERS = [QF_RANGE('age','EDAD','agemin','agemax'), QF_RANGE('form','FORMA','formin','formax')];
+const QF_SKILLS  = [['stamina','sta'],['pace','pac'],['technique','tec'],['passing','pas'],['keeper','kee'],['defender','def'],['playmaker','mid'],['striker','att']].map(([l,b])=>QF_RANGE(b,l,b+'min',b+'max'));
+const QF_SUMS    = [['full','ss'],['def','defss'],['def sides','defsd'],['mid','midss'],['wing','wingss'],['att','attss'],['att sides','attsd']].map(([l,b])=>QF_RANGE(b,l,b+'min',b+'max'));
+const QF_ALL = [...QF_PLAYERS, ...QF_SKILLS, ...QF_SUMS];
+const QF_KEYS = {
+  Db:   ['ssnsfr','ssnsto','weekfr','weekto','curr','nat','pid','order', ...QF_ALL.flatMap(r=>[r.min,r.max])],
+  Live: ['curr','nat','pid','order', ...QF_ALL.flatMap(r=>[r.min,r.max])]
+};
+const QF_ORDERS = {Db:[['1','Precio'],['2','Temporada'],['3','Edad']], Live:[['1','Precio'],['2','Finalización'],['3','Edad']]};
+const qEls = {Db:{}, Live:{}};
+function qDefaults(tab){
+  const f = {};
+  if(tab==='Db'){ const mx = maxSeason(); if(mx){ f.ssnsto = String(mx); f.ssnsfr = String(Math.max(MIN_SEASON, mx-2)); } }
+  f.order = tab==='Db' ? '1' : '2';
+  return f;
+}
+function qField(tab, key, el){ el.dataset.key = key; qEls[tab][key] = el; el.addEventListener('input', ()=>qUpdate(tab)); return el; }
+function qNum(tab, key, ph, extra){ const i = document.createElement('input'); i.type='number'; i.min='0'; i.step='1'; i.placeholder = ph; if(extra) Object.assign(i, extra); return qField(tab, key, i); }
+function qBlock(label, children){ const d = document.createElement('div'); const l = document.createElement('label'); l.textContent = label; d.appendChild(l); d.append(...children); return d; }
+function qRange(tab, r){ const w = document.createElement('div'); w.className='qrng'; w.append(qNum(tab, r.min, 'mín'), qNum(tab, r.max, 'máx')); return qBlock(r.label.toUpperCase(), [w]); }
+function qGroup(title){ const h = document.createElement('div'); h.className='qgrp'; h.textContent = title; return h; }
+function qGrid(items){ const g = document.createElement('div'); g.className='grid'; g.append(...items); return g; }
+
+function buildQForm(tab){
+  const pane = $('qPane'+tab), live = tab==='Live';
+  const kids = [];
+  if(!live){
+    const sw = document.createElement('div'); sw.className='qrng'; sw.append(qNum(tab,'ssnsfr','desde'), qNum(tab,'ssnsto','hasta'));
+    const ww = document.createElement('div'); ww.className='qrng'; ww.append(qNum(tab,'weekfr','desde',{min:'1',max:'13'}), qNum(tab,'weekto','hasta',{min:'1',max:'13'}));
+    kids.push(qGrid([qBlock('TEMPORADAS',[sw]), qBlock('SEMANAS (1–13)',[ww])]));
+  }
+  const cur = document.createElement('select'); cur.innerHTML = '<option value="">-</option>' + CURRENCIES.map((c,i)=>`<option value="${i+1}">${c}</option>`).join(''); qField(tab,'curr',cur);
+  const ord = document.createElement('select'); ord.innerHTML = QF_ORDERS[tab].map(([v,t])=>`<option value="${v}">${t}</option>`).join(''); qField(tab,'order',ord);
+  kids.push(qGrid([qBlock('MONEDA',[cur]), qBlock('ORDENAR POR',[ord])]));
+  kids.push(qGroup('JUGADORES'));
+  const coll = new Intl.Collator('es',{sensitivity:'base'});
+  const nat = document.createElement('select'); nat.innerHTML = '<option value="">cualquiera</option>' + [...COUNTRIES].sort((a,b)=>coll.compare(a[1],b[1])).map(([id,n])=>`<option value="${id}">${n}</option>`).join(''); qField(tab,'nat',nat);
+  const pid = qNum(tab,'pid','PID');
+  kids.push(qGrid([...QF_PLAYERS.map(r=>qRange(tab,r)), qBlock('PAÍS',[nat]), qBlock('PID',[pid])]));
+  kids.push(qGroup('HABILIDADES')); kids.push(qGrid(QF_SKILLS.map(r=>qRange(tab,r))));
+  kids.push(qGroup('SUMA DE HABILIDADES')); kids.push(qGrid(QF_SUMS.map(r=>qRange(tab,r))));
+  const url = document.createElement('div'); url.className='url'; url.id='qUrl'+tab; url.style.marginTop='14px'; url.textContent='—';
+  const warn = document.createElement('div'); warn.id='qWarn'+tab; warn.className='bad hide'; warn.style.cssText='font-size:.88rem;margin-top:6px';
+  const bar = document.createElement('div'); bar.className='row'; bar.style.cssText='justify-content:space-between;margin-top:10px';
+  const left = document.createElement('span'); left.className='row';
+  left.innerHTML = `<button class="orange" id="qRun${tab}" type="button">Mostrar Resultados</button><button class="danger" id="qClear${tab}" type="button">LIMPIAR</button>`;
+  const right = document.createElement('span'); right.className='row';
+  right.innerHTML = `<a class="btn turq" id="qOpen${tab}" target="_blank" rel="noopener">Geston Website</a><button class="icon" id="qCopy${tab}" type="button" title="Copiar enlace" aria-label="Copiar enlace">${document.querySelector('#copyDb').innerHTML}</button>`;
+  bar.append(left, right);
+  const sv = document.createElement('div'); sv.className='row'; sv.style.marginTop='10px';
+  sv.innerHTML = `<input id="qName${tab}" type="text" placeholder="Nombre (opcional)" style="max-width:260px"><button class="primary" id="qSave${tab}" type="button">Guardar como búsqueda</button>`;
+  const st = document.createElement('div'); st.className='status'; st.id='qStatus'+tab;
+  pane.append(...kids, url, warn, bar, sv, st);
+  $('qRun'+tab).addEventListener('click', ()=>qRun(tab));
+  $('qClear'+tab).addEventListener('click', ()=>{ qFill(tab, qDefaults(tab)); st.classList.remove('bad'); st.textContent=''; });
+  $('qCopy'+tab).addEventListener('click', async()=>{ const u = $('qUrl'+tab).textContent; if(u && u!=='—'){ const ok = await copyText(u); st.classList.toggle('bad', !ok); st.textContent = ok ? 'Enlace copiado.' : 'No se pudo copiar el enlace.'; } });
+  $('qSave'+tab).addEventListener('click', ()=>qSave(tab));
+  qFill(tab, qDefaults(tab));
+}
+function qValues(tab){ const f = {}; for(const [k,el] of Object.entries(qEls[tab])){ const v = String(el.value).trim(); if(v!=='') f[k] = v; } return f; }
+function qFill(tab, f){ for(const [k,el] of Object.entries(qEls[tab])) el.value = f[k] ?? ''; qUpdate(tab); }
+// Construye los parámetros; devuelve {pairs, warns, bad}
+function qBuild(tab){
+  const f = qValues(tab), warns = [], pairs = []; let bad = false;
+  const int = k => f[k]===undefined ? undefined : Math.max(0, parseInt(f[k],10)||0);
+  const rng = (lo,hi,label)=>{ const a = int(lo), b = int(hi); if(a!==undefined && b!==undefined && a>b){ warns.push('En '+label+' el mínimo no puede ser mayor que el máximo.'); bad = true; } return [a,b]; };
+  if(tab==='Db'){
+    let [a,b] = rng('ssnsfr','ssnsto','TEMPORADAS'); const mx = maxSeason();
+    const clampS = v=>{ if(v===undefined) return v; if(v<MIN_SEASON){ warns.push('La temporada mínima es '+MIN_SEASON+'. Se usa '+MIN_SEASON+'.'); return MIN_SEASON; } if(mx && v>mx){ warns.push('La temporada máxima posible es '+mx+'. Se usa '+mx+'.'); return mx; } return v; };
+    a = clampS(a); b = clampS(b);
+    if(a!==undefined) pairs.push(['ssnsfr',a]);
+    if(b!==undefined) pairs.push(['ssnsto',b]);
+    let [w1,w2] = rng('weekfr','weekto','SEMANAS');
+    const clampW = v=>{ if(v===undefined) return v; if(v<1 || v>13){ warns.push('Las semanas van de 1 a 13. Se ajustó al límite.'); return Math.min(13, Math.max(1,v)); } return v; };
+    w1 = clampW(w1); w2 = clampW(w2);
+    if(w1!==undefined) pairs.push(['weekfr',w1]);
+    if(w2!==undefined) pairs.push(['weekto',w2]);
+  }
+  if(f.curr) pairs.push(['curr', f.curr]);
+  for(const r of QF_ALL){ const [a,b] = rng(r.min,r.max,r.label.toUpperCase()); if(a!==undefined) pairs.push([r.min,a]); if(b!==undefined) pairs.push([r.max,b]); }
+  if(f.nat) pairs.push(['nat', f.nat]);
+  if(f.pid) pairs.push(['pid', f.pid]);
+  pairs.push(['order', f.order || (tab==='Db'?'1':'2')]);
+  return {pairs, warns: [...new Set(warns)], bad};
+}
+function qUrlFn(tab, pairs){ return page => (tab==='Db'?BASE_DB:BASE_LIVE)+'?'+pairs.map(([k,v])=>k+'='+v).join('&')+(tab==='Live'?'&orderasc=on':'')+'&page='+page; }
+function qUpdate(tab){
+  const {pairs, warns, bad} = qBuild(tab);
+  const url = bad ? '' : qUrlFn(tab,pairs)(1);
+  $('qUrl'+tab).textContent = url || '—';
+  const a = $('qOpen'+tab); if(url) a.href = url; else a.removeAttribute('href');
+  for(const b of ['qRun','qCopy','qSave']) $(b+tab).disabled = !url;
+  const w = $('qWarn'+tab); w.textContent = warns.join(' '); w.classList.toggle('hide', !warns.length);
+}
+async function qRunFn(k, fn, statusEl){
+  override[k] = fn; lastSig[k] = null;
+  await loadPage(k, 1);
+  if(statusEl){ const t = $('status'+k).textContent; statusEl.textContent = t; statusEl.classList.toggle('bad', /^(No se pudo|Error)/.test(t)); }
+}
+function qRun(tab){ const {pairs, bad} = qBuild(tab); if(bad) return; return qRunFn(tab, qUrlFn(tab,pairs), $('qStatus'+tab)); }
+function qSave(tab){
+  const f = qValues(tab), st = $('qStatus'+tab);
+  const name = $('qName'+tab).value.trim() || ('Manual '+(tab==='Db'?'DB':'LIVE')+' · '+new Date().toLocaleDateString('es-CL'));
+  const entry = cleanSearch({kind:'manual', tab, f, id:newId(), savedAt:Date.now(), name});
+  const sig = searchSig(entry), ex = searches.find(x=>searchSig(x)===sig);
+  if(ex){ st.classList.add('bad'); st.textContent = 'Ya existe una búsqueda igual guardada como “'+ex.name+'”.'; return; }
+  searches.unshift(entry); $('qName'+tab).value = '';
+  const ok = storeSearches();
+  st.classList.toggle('bad', !ok);
+  st.textContent = ok ? 'Búsqueda guardada. Aparece en Búsquedas Guardadas y en Búsqueda Rápida.' : 'No se pudo guardar en este navegador (almacenamiento bloqueado).';
+  renderSaved();
+}
+function qTab(name){
+  document.querySelectorAll('#qTabs button').forEach(b=>b.classList.toggle('on', b.dataset.tab===name));
+  for(const t of ['Db','Live','Quick']) $('qPane'+t).classList.toggle('hide', t!==name);
+}
+function loadManual(s){
+  qTab(s.tab);
+  qFill(s.tab, {...Object.fromEntries(QF_KEYS[s.tab].map(k=>[k,''])), ...s.f});
+  $('qStatus'+s.tab).classList.remove('bad'); $('qStatus'+s.tab).textContent = '';
+  $('quickPanel').scrollIntoView({behavior:'smooth', block:'start'});
+}
+function renderQuick(){
+  const box = $('quickList'); if(!box) return; box.innerHTML = '';
+  if(!searches.length){ const e = document.createElement('div'); e.className='status'; e.textContent='Aún no hay búsquedas guardadas.'; box.appendChild(e); return; }
+  for(const s of searches){
+    const row = document.createElement('div'); row.className='sitem';
+    const info = document.createElement('div'); const nm = document.createElement('b'); nm.textContent = s.name;
+    const meta = document.createElement('small'); meta.textContent = typeLabel(s); info.append(nm, meta);
+    const acts = document.createElement('div'); acts.className='row';
+    for(const k of ['Db','Live']){
+      const b = document.createElement('button'); b.type='button'; b.className='orange'; b.textContent = 'Mostrar '+(k==='Db'?'DB':'LIVE');
+      if(s.kind==='manual' && s.tab!==k){ b.disabled = true; b.title = 'Esta búsqueda manual es de Transfers '+(s.tab==='Db'?'DB':'LIVE'); }
+      b.addEventListener('click', ()=>quickRun(s,k)); acts.appendChild(b);
+    }
+    row.append(info, acts); box.appendChild(row);
+  }
+}
+async function quickRun(s,k){
+  const msg = $('quickMsg'); msg.classList.remove('bad'); msg.textContent = '';
+  if(s.kind==='manual'){
+    const {pairs, bad} = qBuild(s.tab);
+    loadManual(s); qTab('Quick');
+    const b2 = qBuild(s.tab);
+    if(b2.bad){ msg.classList.add('bad'); msg.textContent = 'Esta búsqueda tiene un rango inválido (mínimo mayor que máximo).'; return; }
+    await qRunFn(k, qUrlFn(s.tab,b2.pairs), msg); return;
+  }
+  applyState(s);                                  // carga los ajustes en el Paso 2
+  if($('load'+k).disabled){
+    msg.classList.add('bad');
+    msg.textContent = 'No se pudo ejecutar “'+s.name+'”: necesita los datos del jugador (o el PID) en el Paso 1.';
+    return;
+  }
+  override[k] = null; lastSig[k] = null;
+  await loadPage(k, 1);
+  const t = $('status'+k).textContent; msg.classList.toggle('bad', /^(No se pudo|Error)/.test(t)); msg.textContent = t;
+}
+function initQuickPanel(){
+  buildQForm('Db'); buildQForm('Live');
+  document.querySelectorAll('#qTabs button').forEach(b=>b.addEventListener('click',()=>qTab(b.dataset.tab)));
+  renderQuick();
+}
+
 function init(){
   initTheme();
   $('curr').innerHTML = CURRENCIES.map((c,i)=>`<option value="${i+1}">${c}</option>`).join('');
@@ -1190,6 +1394,7 @@ function init(){
   $('nat').innerHTML = '<option value="">— elige un país —</option>' + [...COUNTRIES].sort((a,b)=>coll.compare(a[1],b[1])).map(([id,n])=>`<option value="${id}">${n}</option>`).join('');
   COUNTRY_OPTS = '<option value="">— elige un país —</option>' + [...COUNTRIES].sort((a,b)=>coll.compare(a[1],b[1])).map(([id,n])=>`<option value="${id}">${n}</option>`).join('');
   buildExtraRow();
+  initQuickPanel();
   try{
     const s = JSON.parse(localStorage.getItem('sokkerTransfers')||'{}');
     for(const id of SAVED_FIELDS) if(s[id]!==undefined) $(id).value = s[id];
@@ -1213,7 +1418,7 @@ function init(){
     $(id).addEventListener('input',()=>{ refresh(); saveSettings(); });
   }
   for(const k of ['Db','Live']){
-    $('load'+k).addEventListener('click',()=>{ lastSig[k]=null; loadPage(k,1); });
+    $('load'+k).addEventListener('click',()=>{ override[k]=null; lastSig[k]=null; loadPage(k,1); });
     $('prev'+k).addEventListener('click',()=>loadPage(k,Math.max(1,cur[k]-1)));
     $('next'+k).addEventListener('click',()=>loadPage(k,cur[k]+1));
     $('copy'+k).addEventListener('click',async()=>{
