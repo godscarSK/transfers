@@ -460,6 +460,12 @@ function weekValue(){
 }
 
 const MIN_SEASON = 61, SEASON_MAX_KEY = 'sokkerSeasonMax';
+const SEASON_READ_KEY = 'sokkerSeasonRead';
+function seasonInfoText(){
+  const mx = maxSeason(); let t = '';
+  try{ const ts = +localStorage.getItem(SEASON_READ_KEY); if(ts) t = new Date(ts).toLocaleString('es-CL',{dateStyle:'short',timeStyle:'short'}); }catch{}
+  return mx && t ? 'Última lectura exitosa: '+t+' (temporada máxima: '+mx+').' : 'Aún no se ha leído la temporada desde Geston.';
+}
 function maxSeason(){ try{ const v = parseInt(localStorage.getItem(SEASON_MAX_KEY),10); return v>=MIN_SEASON ? v : null; }catch{ return null; } }
 function seasonWarning(){
   if(pos==='PID') return '';                       // la búsqueda por PID no usa temporadas
@@ -1037,7 +1043,6 @@ function cleanSearch(o){
     name: str(o.name,80).trim() || 'Búsqueda',
     savedAt: Number.isFinite(+o.savedAt) ? +o.savedAt : Date.now(),
     type: TYPES.includes(o.type) ? o.type : 'GK',
-    season: num(o.season,1,9999,'79'),
     window: num(o.window,0,99,'2'),
     curr: num(o.curr,1,CURRENCIES.length,'13'),
     week: (o.week===''||o.week==null) ? '' : num(o.week,1,13,''),
@@ -1050,7 +1055,7 @@ function cleanSearch(o){
 }
 
 function currentState(){
-  return {type:pos, season:$('season').value, window:$('window').value, curr:$('curr').value,
+  return {type:pos, window:$('window').value, curr:$('curr').value,
     week:$('weekIn').value, weekRange:$('weekRange').value, nat:$('nat').value, orderDb:$('orderDb').value, orderLive:$('orderLive').value, extras: extras.map(e=>({...e}))};
 }
 
@@ -1090,7 +1095,7 @@ function sortSearches(how){
 function saveCurrent(){
   const st = currentState();
   const natName = (COUNTRIES.find(c=>String(c[0])===st.nat)||[])[1];
-  const auto = TYPE_LABEL[pos] + ' · temp. '+st.season;
+  const auto = TYPE_LABEL[pos] + ' · '+new Date().toLocaleDateString('es-CL');
   const entry = cleanSearch({...st, id:newId(), savedAt:Date.now(), name: $('saveName').value.trim() || auto});
   searches.unshift(entry);
   $('saveName').value = '';
@@ -1101,7 +1106,7 @@ function saveCurrent(){
 // Firma de una búsqueda sin nombre, fecha ni id: sirve para detectar repetidas
 function searchSig(x){
   if(x.kind==='manual') return JSON.stringify(['manual',x.tab,Object.keys(x.f).sort().map(k=>k+'='+x.f[k])]);
-  return JSON.stringify([x.type,x.season,x.window,x.curr,x.week,x.weekRange,x.nat,x.orderDb,x.orderLive,
+  return JSON.stringify([x.type,x.window,x.curr,x.week,x.weekRange,x.nat,x.orderDb,x.orderLive,
     (x.extras||[]).map(e=>e.k+':'+e.t+':'+(e.t2||'')).sort()]);
 }
 async function exportSearches(){
@@ -1167,7 +1172,7 @@ function onPaste(fromLoad){
 }
 
 function applyState(st){
-  for(const id of ['season','window','curr','nat','orderDb','orderLive']) $(id).value = st[id];
+  for(const id of ['window','curr','nat','orderDb','orderLive']) $(id).value = st[id];   // la temporada actual no se guarda: siempre se usa la del campo
   extras = (st.extras||[]).map(cleanExtra).filter(Boolean);
   $('weekIn').value = st.week; weekAuto = false; $('weekRange').value = st.weekRange;
   $('orderLive').value = '2';
@@ -1181,6 +1186,7 @@ function resetAll(){
   if(!confirm('¿Reiniciar la búsqueda?\n\nTodos los parámetros de búsqueda volverán a sus valores por defecto, incluyendo los datos del Paso 1.')) return;
   $('paste').value = ''; $('weekIn').value = ''; $('weekRange').value = '2'; weekAuto = false;
   for(const id in DEFAULTS) $(id).value = DEFAULTS[id];
+  $('season').value = String(maxSeason() || 79);   // última temporada leída desde Geston
   extras = []; $('extraKey').value = ''; setTolFor(''); $('extraMsg').textContent = '';
   $('saveName').value = '';
   onPaste(true); saveSettings(); setPos('PAIS');
@@ -1235,9 +1241,16 @@ const QF_ORDERS = {Db:[['1','Precio'],['2','Temporada'],['3','Edad']], Live:[['1
 const qEls = {Db:{}, Live:{}};
 function qDefaults(tab){
   const f = {};
-  if(tab==='Db'){ const mx = maxSeason(); if(mx){ f.ssnsto = String(mx); f.ssnsfr = String(Math.max(MIN_SEASON, mx-2)); } }
+  if(tab==='Db'){ const mx = maxSeason() || parseInt($('season').value) || null; if(mx){ f.ssnsto = String(mx); f.ssnsfr = String(Math.max(MIN_SEASON, mx-2)); } }
+  f.curr = '13';                                  // k.$ (Chile)
   f.order = tab==='Db' ? '1' : '2';
   return f;
+}
+// Si la temporada máxima cambió y las temporadas de la pestaña DB estaban sin tocar, se actualizan a la nueva temporada
+function qRefreshSeasonDefaults(oldDef){
+  const e = qEls.Db; if(!e.ssnsfr) return;
+  const nd = qDefaults('Db');
+  if(e.ssnsfr.value===(oldDef.ssnsfr||'') && e.ssnsto.value===(oldDef.ssnsto||'')){ e.ssnsfr.value = nd.ssnsfr||''; e.ssnsto.value = nd.ssnsto||''; qUpdate('Db'); }
 }
 function qField(tab, key, el){ el.dataset.key = key; qEls[tab][key] = el; el.addEventListener('input', ()=>qUpdate(tab)); return el; }
 function qNum(tab, key, ph, extra){ const i = document.createElement('input'); i.type='number'; i.min='0'; i.step='1'; i.placeholder = ph; if(extra) Object.assign(i, extra); return qField(tab, key, i); }
@@ -1394,12 +1407,15 @@ function init(){
   $('nat').innerHTML = '<option value="">— elige un país —</option>' + [...COUNTRIES].sort((a,b)=>coll.compare(a[1],b[1])).map(([id,n])=>`<option value="${id}">${n}</option>`).join('');
   COUNTRY_OPTS = '<option value="">— elige un país —</option>' + [...COUNTRIES].sort((a,b)=>coll.compare(a[1],b[1])).map(([id,n])=>`<option value="${id}">${n}</option>`).join('');
   buildExtraRow();
+  { const mx = maxSeason(); if(mx) $('season').value = String(mx); }   // valor inicial: última temporada leída
   initQuickPanel();
   try{
     const s = JSON.parse(localStorage.getItem('sokkerTransfers')||'{}');
     for(const id of SAVED_FIELDS) if(s[id]!==undefined) $(id).value = s[id];
     if(Array.isArray(s.extras)) extras = s.extras.map(cleanExtra).filter(Boolean);
   }catch{}
+  { const mx = maxSeason(); if(mx && (parseInt($('season').value)||0) < mx) $('season').value = String(mx); }   // la temporada actual nunca queda bajo la máxima conocida
+  $('seasonMsg').textContent = seasonInfoText();
 
   $('paste').addEventListener('input', ()=>onPaste(false));
   $('weekIn').addEventListener('input', ()=>{ weekAuto = false; refresh(); });
@@ -1466,16 +1482,15 @@ const pad2 = n => String(n).padStart(2,'0');
 const ymd = d => d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate());
 // Sábado más reciente (hoy mismo si es sábado), en hora local
 function lastSaturday(now){ const d = new Date(now.getFullYear(), now.getMonth(), now.getDate()); d.setDate(d.getDate() - ((d.getDay()+1)%7)); return d; }
+// La semana va de sábado a viernes: se revisa una vez por semana, la primera vez que se abre la página en una semana nueva
 function seasonCheckDue(now){
   let rec = null; try{ rec = localStorage.getItem(SEASON_KEY); }catch{}
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rec||'');
   if(!m) return true;
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const last = new Date(+m[1], +m[2]-1, +m[3]);
-  if(today.getDay()===6) return ymd(last)!==ymd(today);
-  return Math.round((today-last)/86400000) > 6;
+  const recWeek = ymd(lastSaturday(new Date(+m[1], +m[2]-1, +m[3])));
+  return recWeek !== ymd(lastSaturday(now));
 }
-async function updateSeason(){
+async function updateSeason(manual){
   const msg=$('seasonMsg'), btn=$('seasonBtn');
   const url='https://geston.smallhost.pl/sokker/transfers_db.php';
   const proxy=$('proxy').value.trim().replace(/\/+$/,'');
@@ -1491,14 +1506,20 @@ async function updateSeason(){
       const doc=new DOMParser().parseFromString(html,'text/html');
       const el=doc.querySelector('#ssnsto')||doc.querySelector('input[name="ssnsto"]');
       const mx=el&&parseInt(el.getAttribute('max'));
-      if(mx>0){ try{ localStorage.setItem(SEASON_KEY, ymd(lastSaturday(new Date()))); localStorage.setItem(SEASON_MAX_KEY, String(mx)); }catch{}
-        $('season').value=mx; $('season').dispatchEvent(new Event('input',{bubbles:true})); msg.textContent='Temporada actual: '+mx; ok=true; break; }
+      if(mx>0){
+        const prev = maxSeason() || 0, newMax = Math.max(prev, mx), oldDef = qDefaults('Db');
+        try{ localStorage.setItem(SEASON_KEY, ymd(lastSaturday(new Date()))); localStorage.setItem(SEASON_MAX_KEY, String(newMax)); localStorage.setItem(SEASON_READ_KEY, String(Date.now())); }catch{}
+        // Una temporada nueva (mayor que la guardada) pasa a ser la actual; la manual además deja el campo en la temporada máxima conocida
+        if(mx > prev || manual){ $('season').value = newMax; $('season').dispatchEvent(new Event('input',{bubbles:true})); }
+        qRefreshSeasonDefaults(oldDef);
+        msg.textContent = (mx>prev ? 'Temporada nueva: ahora la temporada actual es '+newMax+'. ' : manual ? 'La temporada actual sigue siendo '+newMax+'. ' : '') + seasonInfoText();
+        ok=true; break; }
     }catch(e){}
   }
   if(!ok){ msg.style.color='#c62828'; msg.textContent='No se pudo leer (revisa el proxy en Configuración Avanzada).'; }
   btn.disabled=false;
 }
-$('seasonBtn').addEventListener('click',updateSeason);
+$('seasonBtn').addEventListener('click',()=>updateSeason(true));
 // Avisos de advertencia siempre en rojo
 (function(){
   const warnRe = /^(No |Elige|Para |Ingresa|Error|Falta|La edad|Edad)/;
@@ -1506,7 +1527,7 @@ $('seasonBtn').addEventListener('click',updateSeason);
   const mo = new MutationObserver(ms=>{ for(const m of ms){ const el = m.target.nodeType===1 ? m.target : m.target.parentElement; if(el) tone(el); } });
   document.querySelectorAll('.status, #weekHint, #seasonMsg').forEach(el=>{ mo.observe(el,{childList:true,characterData:true,subtree:true}); tone(el); });
 })();
-if(seasonCheckDue(new Date())) updateSeason();
+if(seasonCheckDue(new Date())) updateSeason(false);
 </script>
 </body>
 </html>
